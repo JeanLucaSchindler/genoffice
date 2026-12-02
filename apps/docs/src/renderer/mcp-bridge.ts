@@ -2,7 +2,7 @@ import type { Editor } from '@tiptap/react'
 import { BLANK_BULLET_NUM_ID, BLANK_ORDERED_NUM_ID } from '@genoffice/docx-engine'
 import type { McpCommandMessage, McpEditorCommand } from '../shared/ipc'
 import { executeTool, markDocSeen } from './ai/tools'
-import { findNumId, type NumIds } from './ai/protocol'
+import { findNumId, type AiTrack, type NumIds } from './ai/protocol'
 import { save, type FileActionContext } from './file-actions'
 
 /**
@@ -58,6 +58,18 @@ interface ReadBlocksInput {
   startBlockIndex: number
   endBlockIndex: number
   offset?: number
+}
+
+/**
+ * Optional `track: { author }` on an edit payload records the edit as tracked
+ * changes by that author (autarq patch), so the user reviews it like a Word
+ * redline instead of finding it already applied.
+ */
+function trackOf(payload: unknown): AiTrack | undefined {
+  const track = (payload as { track?: { author?: unknown } } | null)?.track
+  return track && typeof track.author === 'string' && track.author.trim()
+    ? { author: track.author.trim() }
+    : undefined
 }
 
 /** mirror of AiPanel's clearAiHighlights: auto-accept the external edit, keeping undo history */
@@ -120,6 +132,7 @@ async function runCommand(
         editor,
         { id: 'mcp', name: 'insert_content', input: { ...input } },
         numIdsFor(ctx),
+        trackOf(payload),
       )
       if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
       clearAiChangedFlags(editor)
@@ -133,6 +146,7 @@ async function runCommand(
         editor,
         { id: 'mcp', name: 'replace_blocks', input: { ...input } },
         numIdsFor(ctx),
+        trackOf(payload),
       )
       if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
       clearAiChangedFlags(editor)
@@ -152,7 +166,7 @@ async function runCommand(
           name: 'apply_ops',
           input: { ops: input.ops, ...(input.dryRun === true ? { dryRun: true } : {}) },
         },
-        numIdsFor(ctx),
+        numIdsFor(ctx),  trackOf(payload),
       )
       if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
       if (input.dryRun !== true) clearAiChangedFlags(editor)
@@ -168,6 +182,7 @@ async function runCommand(
         editor,
         { id: 'mcp', name: 'insert_picture', input: { ...input } },
         numIdsFor(ctx),
+        trackOf(payload),
       )
       if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
       clearAiChangedFlags(editor)
@@ -204,6 +219,21 @@ async function runCommand(
       )
       if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
       return { text: outcome.output }
+    }
+
+    case 'read_revisions':
+    case 'accept_changes':
+    case 'reject_changes': {
+      // autarq patch: lets the host review the agent's tracked changes (and
+      // undo one batch of them) through the same executors as the in-app agent
+      const input = (payload ?? {}) as Record<string, unknown>
+      const outcome = await executeTool(
+        editor,
+        { id: 'mcp', name: command, input: { ...input } },
+        numIdsFor(ctx),
+      )
+      if (outcome.isError) throw new Error(mcpErrorText(outcome.output))
+      return { text: outcome.output, mutated: outcome.mutated }
     }
 
     case 'save_document': {

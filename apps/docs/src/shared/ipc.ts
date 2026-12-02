@@ -365,6 +365,10 @@ export type McpEditorCommand =
   | 'read_document'
   | 'read_blocks'
   | 'save_document'
+  // autarq patch: tracked-change review over the bridge
+  | 'read_revisions'
+  | 'accept_changes'
+  | 'reject_changes'
 
 export interface McpCommandMessage {
   requestId: string
