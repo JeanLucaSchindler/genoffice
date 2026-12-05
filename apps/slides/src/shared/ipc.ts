@@ -1420,6 +1420,10 @@ export interface SlidesApi {
   consumeHeadlessExport: () => Promise<string | null>
   /** Headless export mode: report the export outcome so the main process can quit */
   headlessExportDone: (result: { ok: boolean; error?: string }) => void
+  /** autarq patch: the host asks for PNGs of slides for its agent (agent-render.ts) */
+  onAgentRender?: (handler: (req: AgentRenderRequest) => void) => () => void
+  /** autarq patch: the answer to an onAgentRender request */
+  agentRenderResult?: (result: AgentRenderResult) => void
   /** New blank presentation (single blank 16:9 page, untitled) */
   /** `size` (EMU): the "Use for New Presentations" slide size; omitted keeps the 16:9 template */
   newBlank: (fitWidthPx: number, size?: { cx: number; cy: number }) => Promise<OpenResult>
@@ -1963,3 +1967,14 @@ export interface UserSkillEntry {
   description: string
   relevant: boolean
 }
+
+/** autarq patch: a host's request for pictures of slides (0-based indices), and the answer */
+export interface AgentRenderRequest {
+  requestId: string
+  slides: number[]
+  /** 1 = the slide's own pixel size (960 wide for 16:9) */
+  pixelRatio?: number
+}
+export type AgentRenderResult =
+  | { requestId: string; ok: true; pngs: string[] }
+  | { requestId: string; ok: false; error: string }

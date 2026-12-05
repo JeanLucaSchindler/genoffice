@@ -1,5 +1,6 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { installAgentRender } from './agent-render'
 import { htmlDir, htmlLang, type Lang } from '@genoffice/i18n'
 import { App } from './App'
 import { installCanvasKerning } from './canvas-kerning'
@@ -77,6 +78,7 @@ async function bootstrap(): Promise<void> {
       .then(applyAiPanelPrefs)
       .catch(() => {})
     window.slidesApi?.onAiPanelPrefsChanged?.(applyAiPanelPrefs)
+    installAgentRender() // autarq patch
   }
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

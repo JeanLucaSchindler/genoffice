@@ -5,6 +5,7 @@ import type { IpcRendererEvent } from 'electron'
 import type { ProjectApi } from '@genoffice/project-store'
 import { installDropOpenBridge } from '@genoffice/electron-utils/drop-open'
 import type {
+  AgentRenderRequest,
   DeckChange,
   AddChartOp,
   AddElementOp,
@@ -164,6 +165,13 @@ const api: SlidesApi = {
   consumeHeadlessExport: () => ipcRenderer.invoke('slides:consume-headless-export'),
   headlessExportDone: (result: { ok: boolean; error?: string }) =>
     ipcRenderer.send('slides:headless-export-done', result),
+  // autarq patch: pictures of slides for the host's agent
+  onAgentRender: (handler) => {
+    const listener = (_e: IpcRendererEvent, req: AgentRenderRequest) => handler(req)
+    ipcRenderer.on('slides:agent-render', listener)
+    return () => ipcRenderer.removeListener('slides:agent-render', listener)
+  },
+  agentRenderResult: (result) => ipcRenderer.send('slides:agent-render-result', result),
   newBlank: (fitWidthPx, size) => ipcRenderer.invoke('slides:new-blank', fitWidthPx, size),
   landGeneratedPages: (
     pageMarkers: string[],
