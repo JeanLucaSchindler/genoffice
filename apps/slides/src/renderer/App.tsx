@@ -1435,6 +1435,20 @@ export function App() {
     [findNodeCtx, slides, current],
   )
 
+  // autarq: the host's Ctrl+K bubble asks what is selected (executeJavaScript), to tell its agent and to sit beside it
+  useEffect(() => {
+    const w = window as unknown as { __autarqSelection?: () => unknown }
+    w.__autarqSelection = () => {
+      const r = selectedIds.length > 0 ? selectionRect(selectedIds) : null
+      return {
+        slide: current + 1,
+        ids: selectedIds,
+        rect: r ? { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top } : null,
+      }
+    }
+    return () => { delete w.__autarqSelection }
+  }, [current, selectedIds, selectionRect])
+
   const getAskAnchorRect = useCallback(
     (): AnchorRect | null => (askState ? selectionRect(askState.ids) : null),
     [askState, selectionRect],
