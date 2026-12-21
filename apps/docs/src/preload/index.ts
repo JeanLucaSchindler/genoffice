@@ -390,7 +390,26 @@ const aiNamingApi = {
     ipcRenderer.invoke('ai:suggest-file-name', input),
 }
 
+/**
+ * Suggestions from the host app (editor/host-suggest.ts): the host registers the
+ * `autocomplete:*` channels; without them every call fails and the editor stays as it
+ * was. Inlined like `aiNamingApi` above: a preload entry stays a single-file bundle.
+ */
+const hostSuggestApi = {
+  state: () => ipcRenderer.invoke('autocomplete:state'),
+  onChanged: (handler: (state: { on: boolean; phase: string }) => void) => {
+    const listener = (_event: IpcRendererEvent, state: { on: boolean; phase: string }) =>
+      handler(state)
+    ipcRenderer.on('autocomplete:changed', listener)
+    return () => ipcRenderer.removeListener('autocomplete:changed', listener)
+  },
+  complete: (request: unknown) => ipcRenderer.invoke('autocomplete:complete', request),
+  cancel: (id: number) => ipcRenderer.invoke('autocomplete:cancel', id),
+  warm: (request: unknown) => ipcRenderer.invoke('autocomplete:warm', request),
+}
+
 contextBridge.exposeInMainWorld('desktop', api)
+contextBridge.exposeInMainWorld('hostSuggest', hostSuggestApi)
 contextBridge.exposeInMainWorld('aiNamingApi', aiNamingApi)
 contextBridge.exposeInMainWorld('projectApi', projectApi)
 

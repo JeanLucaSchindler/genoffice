@@ -12977,6 +12977,27 @@ body.docs-crop-active
   user-select: none;
 }
 
+/* A suggestion from the host app (editor/host-suggest.ts). It is the pseudo-element of the
+   last character before the caret, drawn out of the flow: it takes no room, is no text
+   node and no box of the line. Ink: the text's own colour, half faded. */
+.doc-host-suggest {
+  pointer-events: none;
+  user-select: none;
+}
+
+.doc-host-suggest::after {
+  content: attr(data-suggestion);
+  position: absolute; /* no offsets: it stays where it would have been in the line */
+  white-space: pre;
+  color: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+@media print {
+  .doc-host-suggest::after {
+    display: none;
+  }
+}
+
 .autocorrect-dialog .ac-preview {
   min-height: 2.6em;
   overflow-wrap: anywhere;

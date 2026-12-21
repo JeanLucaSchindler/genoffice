@@ -284,6 +284,7 @@ import { TextAlignmentExtension } from './text-alignment'
 import { CellFitTextExtension } from './cell-fit-text'
 import { AutoDirectionExtension } from './direction'
 import { AutoCorrectExtension } from './autocorrect'
+import { HostSuggestExtension } from './host-suggest'
 import { LanguageDetectExtension } from './language-detect'
 import { autocorrectEnabled } from '../autocorrect-pref'
 import { InactiveSelectionExtension } from './inactive-selection'
@@ -8372,6 +8373,7 @@ export const editorExtensions = [
   WordSelectAllDelete,
   AutoLinkOnDelimiter,
   AutoCorrectExtension,
+  HostSuggestExtension,
   LanguageDetectExtension,
   WordEditorShortcuts,
   CaretMarksMemory,
