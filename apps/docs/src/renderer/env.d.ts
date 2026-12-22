@@ -17,9 +17,17 @@ interface HostSuggestApi {
   warm(request: unknown): Promise<void>
 }
 
+/** Speech to text offered by the app that hosts the editor (preload; editor/host-dictate.ts). Absent when there is none. */
+interface HostDictateApi {
+  warm(): Promise<unknown>
+  /** a 16 kHz mono WAV in, its words out */
+  transcribe(wav: ArrayBuffer): Promise<{ ok: true; value: string } | { ok: false; error: string }>
+}
+
 declare global {
   interface Window {
     hostSuggest?: HostSuggestApi
+    hostDictate?: HostDictateApi
     desktop: DesktopApi
     projectApi: ProjectApi
   }

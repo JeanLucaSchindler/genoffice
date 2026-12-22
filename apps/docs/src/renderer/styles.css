@@ -12998,6 +12998,53 @@ body.docs-crop-active
   }
 }
 
+/* Dictation from the host app (editor/host-dictate.ts): a small wave and the words heard so
+   far, shaded, after the caret. Drawn like the suggestion above: out of the flow, in no node.
+   In an empty paragraph a widget stands in for the character before the caret. */
+.doc-host-dictate,
+.doc-host-dictate-widget {
+  pointer-events: none;
+  user-select: none;
+}
+
+.doc-host-dictate-widget {
+  position: relative;
+}
+
+.doc-host-dictate::after,
+.doc-host-dictate-widget::after {
+  content: '\223F\00A0' attr(data-dictation);
+  position: absolute; /* no offsets: it stays where it would have been in the line */
+  white-space: pre;
+  padding-left: 2px;
+  color: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.doc-host-dictate.listening::after,
+.doc-host-dictate-widget.listening::after {
+  animation: doc-host-dictate-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes doc-host-dictate-pulse {
+  50% {
+    color: color-mix(in srgb, currentColor 30%, transparent);
+  }
+}
+
+@media print {
+  .doc-host-dictate::after,
+  .doc-host-dictate-widget::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-host-dictate.listening::after,
+  .doc-host-dictate-widget.listening::after {
+    animation: none;
+  }
+}
+
 .autocorrect-dialog .ac-preview {
   min-height: 2.6em;
   overflow-wrap: anywhere;

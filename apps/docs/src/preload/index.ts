@@ -408,8 +408,18 @@ const hostSuggestApi = {
   warm: (request: unknown) => ipcRenderer.invoke('autocomplete:warm', request),
 }
 
+/**
+ * Speech to text from the host app (editor/host-dictate.ts): the host registers the
+ * `stt:*` channels; without them every call fails and holding Space types spaces.
+ */
+const hostDictateApi = {
+  warm: () => ipcRenderer.invoke('stt:warm'),
+  transcribe: (wav: ArrayBuffer) => ipcRenderer.invoke('stt:transcribe', wav),
+}
+
 contextBridge.exposeInMainWorld('desktop', api)
 contextBridge.exposeInMainWorld('hostSuggest', hostSuggestApi)
+contextBridge.exposeInMainWorld('hostDictate', hostDictateApi)
 contextBridge.exposeInMainWorld('aiNamingApi', aiNamingApi)
 contextBridge.exposeInMainWorld('projectApi', projectApi)
 
