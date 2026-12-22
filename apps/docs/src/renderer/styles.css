@@ -12992,6 +12992,12 @@ body.docs-crop-active
   color: color-mix(in srgb, currentColor 50%, transparent);
 }
 
+/* no word of it fits on the line: at the start of the next one, still out of the flow */
+.doc-host-suggest-below::after {
+  margin-left: var(--suggest-x);
+  margin-top: var(--suggest-y);
+}
+
 @media print {
   .doc-host-suggest::after {
     display: none;

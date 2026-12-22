@@ -7,6 +7,8 @@ import type { ProjectApi } from '@genoffice/project-store'
 interface HostSuggestApi {
   state(): Promise<{ on: boolean; phase: string }>
   onChanged(handler: (state: { on: boolean; phase: string }) => void): () => void
+  /** the start of an answer still being written, each time longer */
+  onGrowing?(handler: (part: { id: number; text: string }) => void): () => void
   complete(request: {
     id: number
     kind: 'sentence'

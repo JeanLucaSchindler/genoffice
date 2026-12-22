@@ -6,7 +6,7 @@ import {
   canAsk,
   documentTitle,
   firstWord,
-  fits,
+  fitWords,
   hostSuggestKey,
   isWordKey,
   recentText,
@@ -53,10 +53,12 @@ describe('host suggestion decisions', () => {
     expect(isWordKey(key({ metaKey: true }), true)).toBe(true)
     expect(isWordKey(key({ ctrlKey: true, shiftKey: true }), false)).toBe(false)
   })
-  it('is not shown where it would leave the line', () => {
-    expect(fits(100, 50, 400)).toBe(true)
-    expect(fits(380, 50, 400)).toBe(false)
-    expect(fits(380, 0, 400)).toBe(true)
+  it('shows the words that fit on the line', () => {
+    const width = (s: string) => s.length
+    expect(fitWords(' as soon as possible.', 50, width)).toBe(' as soon as possible.')
+    expect(fitWords(' as soon as possible.', 10, width)).toBe(' as soon')
+    expect(fitWords(' as soon as possible.', 2, width)).toBe('')
+    expect(fitWords(' as soon', 2, () => 0)).toBe(' as soon') // unknown width
   })
 })
 
@@ -240,6 +242,39 @@ describe('the extension', () => {
     editor.view.dispatch(editor.state.tr.insertText(' as'))
     expect(ghostText(editor)).toBe(' possible.')
     editor.view.dispatch(editor.state.tr.insertText('x'))
+    expect(ghostText(editor)).toBeNull()
+  })
+
+  it('grows as the host writes it, also while its letters are typed', async () => {
+    let grow: (p: { id: number; text: string }) => void = () => undefined
+    let finish: (r: { id: number; text: string }) => void = () => undefined
+    ;(window as { hostSuggest?: unknown }).hostSuggest = {
+      ...fake,
+      complete: (r: Req) => {
+        calls.push(r)
+        return new Promise((resolve) => (finish = resolve))
+      },
+      onGrowing: (f: typeof grow) => {
+        grow = f
+        return () => (grow = () => undefined)
+      },
+    }
+    const editor = await createEditor(['I will get back to you as soon'])
+    await typeAndWait(editor, '')
+    const id = calls[0].id
+    grow({ id: id + 99, text: ' something else' })
+    expect(ghostText(editor)).toBeNull()
+    grow({ id, text: ' as' })
+    expect(ghostText(editor)).toBe(' as')
+    editor.view.dispatch(editor.state.tr.insertText(' a'))
+    grow({ id, text: ' as possible' })
+    expect(ghostText(editor)).toBe('s possible')
+    finish({ id, text: ' as possible. Thank you.' })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ghostText(editor)).toBe('s possible. Thank you.')
+    expect(calls).toHaveLength(1)
+    key(editor, 'Tab')
+    expect(textOf(editor)).toBe('I will get back to you as soon as possible. Thank you.')
     expect(ghostText(editor)).toBeNull()
   })
 

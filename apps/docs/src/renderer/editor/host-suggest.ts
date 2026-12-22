@@ -14,6 +14,11 @@ import { autoCompleteKey } from './autocorrect'
  * character before the caret: no node of its own (a widget at the end of a line makes
  * ProseMirror add a trailing <br>, which a line measurement would see), so it is never
  * in the document, in a text node, in saved or exported text, or in any measurement.
+ *
+ * It takes no room, so it can't wrap: the words that fit on the line are shown, and the
+ * rest follows once they are taken. When not even one word fits, it is drawn at the start
+ * of the next line, if nothing is written there. The host may send a suggestion in steps,
+ * each a longer start of the whole.
  */
 
 const DELAY = 200
@@ -52,9 +57,17 @@ export const isWordKey = (
   !e.shiftKey &&
   (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
 
-/** a suggestion that ends where the line does would wrap and move text: it is not shown */
-export const fits = (caretX: number, textWidth: number, rightEdge: number) =>
-  !(textWidth > 0) || caretX + textWidth <= rightEdge - 1
+/** the whole words at the start of `text` that are at most `room` wide; a width of 0 is unknown and counts as fitting */
+export function fitWords(text: string, room: number, width: (s: string) => number): string {
+  if (width(text) <= room) return text
+  let shown = ''
+  for (const m of text.matchAll(/\s*\S+/g)) {
+    const next = text.slice(0, m.index + m[0].length)
+    if (width(next) > room) break
+    shown = next
+  }
+  return shown
+}
 
 /**
  * The paragraphs before the caret, the last `max` characters of them. Walks back
@@ -92,8 +105,14 @@ export function documentTitle(doc: PmNode, fileName: string): string {
 // ---- the editor side
 
 interface Ghost {
+  /** what is shown now, and what comes after it */
   text: string
+  rest: string
   at: number
+  /** what was typed or accepted of the suggestion so far */
+  taken: string
+  /** drawn at the start of the next line: how far left of and below the caret, in px */
+  below?: { x: number; y: number }
 }
 
 export const hostSuggestKey = new PluginKey<Ghost | null>('hostSuggest')
@@ -142,18 +161,41 @@ function measure(text: string, cs: CSSStyleDeclaration): number {
   }
 }
 
-/** can the suggestion be written after the caret without leaving the line? Unknown counts as yes. */
-function lineFits(view: EditorView, at: number, text: string, cs: CSSStyleDeclaration): boolean {
+/** is there nothing written under the paragraph the caret is in? */
+function freeBelow(doc: PmNode, at: number): boolean {
+  const $at = doc.resolve(at)
+  if ($at.depth !== 1) return false // a table cell, a text box: what is below is not known
+  const next = doc.maybeChild($at.index(0) + 1)
+  return !next || (next.isTextblock && next.content.size === 0)
+}
+
+/** which part of `all` can be shown after the caret, and where; null: none of it. What can't be measured fits. */
+function place(
+  view: EditorView,
+  at: number,
+  all: string,
+): Pick<Ghost, 'text' | 'rest' | 'below'> | null {
+  const whole = { text: all, rest: '', below: undefined }
+  const here = caretText(view, at)
   const block = view.nodeDOM(view.state.doc.resolve(at).before()) as HTMLElement | null
-  if (!block?.getBoundingClientRect) return true
+  if (!here || !block?.getBoundingClientRect) return whole
+  const cs = here.cs
   const b = getComputedStyle(block)
   // rectangles are in zoomed px (the page's CSS zoom), computed styles are not
   const zoom = (block as { currentCSSZoom?: number }).currentCSSZoom || 1
-  const right =
-    block.getBoundingClientRect().right -
-    (parseFloat(b.paddingRight) + parseFloat(b.borderRightWidth)) * zoom
+  const box = block.getBoundingClientRect()
+  const right = box.right - (parseFloat(b.paddingRight) + parseFloat(b.borderRightWidth)) * zoom
   const x = view.coordsAtPos(at).left
-  return fits(x, measure(text, cs) * zoom, right) || !Number.isFinite(right - x) || right === 0
+  if (!Number.isFinite(right - x) || right === 0) return whole
+  const width = (s: string) => measure(s, cs) * zoom
+  const text = fitWords(all, right - x - 1, width)
+  if (text) return { text, rest: all.slice(text.length), below: undefined }
+  if (!/^\s/.test(all) || !freeBelow(view.state.doc, at)) return null
+  const left = box.left + (parseFloat(b.paddingLeft) + parseFloat(b.borderLeftWidth)) * zoom
+  const line = fitWords(all, right - left - 1, (s) => width(s.trimStart()))
+  if (!line) return null
+  const y = parseFloat(b.lineHeight) || parseFloat(cs.fontSize) * 1.2
+  return { text: line, rest: all.slice(line.length), below: { x: (left - x) / zoom, y } }
 }
 
 const eligible = (view: EditorView): boolean => {
@@ -198,22 +240,52 @@ export const HostSuggestExtension = Extension.create({
     function take(view: EditorView, text: string) {
       const g = hostSuggestKey.getState(view.state)
       if (!g) return
-      const rest = g.text.slice(text.length)
+      const rest = g.text.slice(text.length) + g.rest
       quiet = !rest // before the dispatch: it calls refresh, which would ask again
       // one undo step of its own; the marks at the caret carry over; track changes sees an ordinary insertion
       const tr = closeHistory(view.state.tr).insertText(text, g.at)
       view.dispatch(
         tr.setMeta(hostSuggestKey, {
-          set: rest ? { ...g, text: rest, at: g.at + text.length } : null,
+          set: rest
+            ? {
+                ...g,
+                text: g.text.slice(text.length),
+                at: g.at + text.length,
+                taken: g.taken + text,
+              }
+            : null,
         }),
       )
       view.dispatch(closeHistory(view.state.tr))
     }
 
-    function refresh(view: EditorView) {
-      cancel()
-      if (!on || quiet || hostSuggestKey.getState(view.state) || !view.editable || !view.hasFocus())
+    /** show as much of `all` as there is room for, from `at` on */
+    function show(view: EditorView, all: string, at: number, taken: string) {
+      const old = hostSuggestKey.getState(view.state)
+      const put = place(view, at, all)
+      if (!put) {
+        cancel()
+        if (old) set(view, null)
         return
+      }
+      const same =
+        old &&
+        old.text === put.text &&
+        old.rest === put.rest &&
+        old.below?.x === put.below?.x &&
+        old.below?.y === put.below?.y
+      if (!same) set(view, { ...put, at, taken })
+    }
+
+    function refresh(view: EditorView) {
+      const g = hostSuggestKey.getState(view.state)
+      if (g) {
+        // taken in part or typed along: there may be room for more of it, and more may be on its way
+        show(view, g.text + g.rest, g.at, g.taken)
+        return
+      }
+      cancel()
+      if (!on || quiet || !view.editable || !view.hasFocus()) return
       if (autoCompleteKey.getState(view.state)) return // the AutoText tip is showing: it has the keys
       const { selection } = view.state
       if (!warmed) {
@@ -251,6 +323,19 @@ export const HostSuggestExtension = Extension.create({
       timer = setTimeout(async () => {
         const id = ++ids
         live = id
+        /** `whole`: the suggestion so far, from where it began */
+        const arrive = (whole: string) => {
+          if (mine !== seq || view.isDestroyed || !view.hasFocus()) return
+          const g = hostSuggestKey.getState(view.state)
+          if (g) {
+            if (whole.length > g.taken.length && whole.startsWith(g.taken))
+              show(view, whole.slice(g.taken.length), g.at, g.taken)
+          } else if (view.state.doc.eq(doc) && view.state.selection.from === at)
+            show(view, whole, at, '')
+        }
+        const off = api.onGrowing?.((part) => {
+          if (part.id === id && part.text) arrive(part.text)
+        })
         const res = await api
           .complete({
             id,
@@ -259,12 +344,9 @@ export const HostSuggestExtension = Extension.create({
             text: recentText(doc, at),
           })
           .catch(() => null)
+        off?.()
         if (live === id) live = null
-        if (!res?.text || mine !== seq || view.isDestroyed) return
-        if (!view.state.doc.eq(doc) || view.state.selection.from !== at || !view.hasFocus()) return
-        const here = caretText(view, at)
-        if (here && !lineFits(view, at, res.text, here.cs)) return
-        set(view, { text: res.text, at })
+        if (res?.text) arrive(res.text)
       }, DELAY)
     }
 
@@ -287,8 +369,14 @@ export const HostSuggestExtension = Extension.create({
               step.to === g.at
             ) {
               const typed = step.slice.content.textBetween(0, step.slice.content.size)
-              const rest = shrink(g.text, typed)
-              if (rest) return { ...g, text: rest, at: g.at + typed.length }
+              if (shrink(g.text + g.rest, typed))
+                return {
+                  ...g,
+                  text: g.text.slice(typed.length),
+                  rest: g.rest.slice(Math.max(0, typed.length - g.text.length)),
+                  at: g.at + typed.length,
+                  taken: g.taken + typed,
+                }
             }
             return null
           },
@@ -297,20 +385,23 @@ export const HostSuggestExtension = Extension.create({
           decorations(state) {
             const g = hostSuggestKey.getState(state)
             const before = g && state.doc.resolve(g.at).nodeBefore?.text
-            if (!g || !before) return null
+            if (!g?.text || !before) return null
             // the last character (whole: not half of a surrogate pair) carries the text, in its own font and colour
             const n = /[\ud800-\udbff][\udc00-\udfff]$/.test(before) ? 2 : 1
             return DecorationSet.create(state.doc, [
               Decoration.inline(g.at - n, g.at, {
-                class: 'doc-host-suggest',
-                'data-suggestion': g.text,
+                class: g.below ? 'doc-host-suggest doc-host-suggest-below' : 'doc-host-suggest',
+                'data-suggestion': g.below ? g.text.trimStart() : g.text,
+                ...(g.below && {
+                  style: `--suggest-x: ${g.below.x}px; --suggest-y: ${g.below.y}px`,
+                }),
               }),
             ])
           },
           handleKeyDown(view, e) {
             if (e.isComposing) return false
             const g = hostSuggestKey.getState(view.state)
-            if (g) {
+            if (g?.text) {
               const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
               if (e.key === 'Tab' && plain) {
                 take(view, g.text)
@@ -322,6 +413,7 @@ export const HostSuggestExtension = Extension.create({
               }
               if (e.key === 'Escape') {
                 e.stopPropagation()
+                cancel()
                 set(view, null)
                 quiet = true
                 return true
@@ -360,6 +452,7 @@ export const HostSuggestExtension = Extension.create({
         },
         view: (view) => {
           const onResize = () => {
+            cancel()
             if (hostSuggestKey.getState(view.state)) set(view, null)
           }
           window.addEventListener('resize', onResize)

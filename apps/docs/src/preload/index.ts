@@ -405,6 +405,12 @@ const hostSuggestApi = {
   },
   complete: (request: unknown) => ipcRenderer.invoke('autocomplete:complete', request),
   cancel: (id: number) => ipcRenderer.invoke('autocomplete:cancel', id),
+  /** the start of an answer still being written */
+  onGrowing: (handler: (part: { id: number; text: string }) => void) => {
+    const listener = (_event: IpcRendererEvent, part: { id: number; text: string }) => handler(part)
+    ipcRenderer.on('autocomplete:growing', listener)
+    return () => ipcRenderer.removeListener('autocomplete:growing', listener)
+  },
   warm: (request: unknown) => ipcRenderer.invoke('autocomplete:warm', request),
 }
 
