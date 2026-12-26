@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 import type { Editor } from '@tiptap/react'
 import { BLANK_BULLET_NUM_ID, BLANK_ORDERED_NUM_ID } from '@genoffice/docx-engine'
 import type { McpCommandMessage, McpEditorCommand } from '../shared/ipc'

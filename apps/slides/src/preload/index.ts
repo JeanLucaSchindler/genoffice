@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 import type { AiPanelPrefs } from '@genoffice/ui'
 import { MEASUREMENT_UNIT_CHANNELS } from '@genoffice/ui/measurement'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'

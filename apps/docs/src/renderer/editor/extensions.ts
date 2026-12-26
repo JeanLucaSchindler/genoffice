@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 import { isEastAsianLeadingFont } from '../text-layout/script-rules'
 import { selectionHighlightOverlay } from './selection-highlight'
 import { SEGOE_SYMBOL_CSS } from '../text-layout/font-rules/face-classes'

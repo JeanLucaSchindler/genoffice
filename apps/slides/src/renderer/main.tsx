@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { installAgentRender } from './agent-render'

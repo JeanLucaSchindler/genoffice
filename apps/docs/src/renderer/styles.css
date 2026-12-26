@@ -1,3 +1,4 @@
+/* Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history. */
 /* Per-app accent (word-blue family) + docs-only tokens.
  * Chrome tokens (surface/text/border/…, AI panel --color-*) come from
  * @genoffice/ui/tokens.css; nothing here may shadow those names. */

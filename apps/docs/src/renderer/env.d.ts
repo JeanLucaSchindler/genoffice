@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 /// <reference types="vite/client" />
 
 import type { DesktopApi } from '../shared/ipc'

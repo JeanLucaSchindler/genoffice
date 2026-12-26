@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 import type { ActionCommandId, CommandMenuState } from './commands'
 import type { KeyOverrides } from './keybindings'
 
