@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 /**
  * Speaker notes (notesSlide) read/write — archive surgery, same approach as
  * duplicateSlide.
@@ -32,6 +33,8 @@ const THEME_REL = `${REL_BASE}/theme`
 const NOTES_SLIDE_CT = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml'
 const NOTES_MASTER_CT =
   'application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml'
+const THEME_CT = 'application/vnd.openxmlformats-officedocument.theme+xml'
+const NOTES_MASTER_PATH = /^ppt\/notesMasters\/notesMaster\d+\.xml$/
 
 function setEntry(archive: PackageArchive, path: string, xml: string): void {
   archive.entries.set(path, Buffer.from(xml, 'utf8'))
@@ -118,6 +121,7 @@ export function setSlideNotes(opened: OpenedPptx, slideIndex: number, text: stri
   if (!notesPath) return false
   const xml = archive.readText(notesPath)
   if (!xml) return false
+  unshareNotesMasterTheme(archive)
 
   const txBody = buildNotesTxBody(text)
   const body = findBodySp(xml)
@@ -173,10 +177,51 @@ export function appendRelationship(
   return rid
 }
 
+/** Copy a theme part (with its rels, if any) under the next free name and register it. Returns the new path. */
+function copyThemePart(archive: PackageArchive, themePath: string): string {
+  let maxNum = 0
+  for (const path of archive.entries.keys()) {
+    const m = /^ppt\/theme\/theme(\d+)\.xml$/.exec(path)
+    if (m) maxNum = Math.max(maxNum, Number(m[1]))
+  }
+  const copyPath = `ppt/theme/theme${maxNum + 1}.xml`
+  archive.entries.set(copyPath, archive.readBytes(themePath)!)
+  const rels = archive.readBytes(relsPathFor(themePath))
+  if (rels) archive.entries.set(relsPathFor(copyPath), rels)
+  addContentTypeOverride(archive, copyPath, THEME_CT)
+  return copyPath
+}
+
+/**
+ * Repair decks saved before the notes master got a theme of its own: PowerPoint refuses a
+ * package whose notes master shares its theme part with a slide master.
+ */
+function unshareNotesMasterTheme(archive: PackageArchive): void {
+  const themeRel = (part: string) =>
+    [...archive.readRels(part).values()].find((rel) => rel.type === THEME_REL)
+  const paths = [...archive.entries.keys()]
+  const notesMaster = paths.find((p) => NOTES_MASTER_PATH.test(p))
+  const rel = notesMaster && themeRel(notesMaster)
+  if (!rel) return
+  const themePath = resolveTarget(notesMaster, rel.target)
+  const shared = paths.some((p) => {
+    const other = /^ppt\/slideMasters\/[^/]+\.xml$/.test(p) && themeRel(p)
+    return other && resolveTarget(p, other.target) === themePath
+  })
+  if (!shared || !archive.has(themePath)) return
+  const target = `../${copyThemePart(archive, themePath).slice(4)}`
+  const relsPath = relsPathFor(notesMaster)
+  setEntry(
+    archive,
+    relsPath,
+    archive.readText(relsPath)!.replace(rel.target, () => target),
+  )
+}
+
 /** Ensure a notesMaster exists and return its part path. Created and registered in the presentation if missing. */
 function ensureNotesMaster(archive: PackageArchive): string | null {
   for (const path of archive.entries.keys()) {
-    if (/^ppt\/notesMasters\/notesMaster\d+\.xml$/.test(path)) return path
+    if (NOTES_MASTER_PATH.test(path)) return path
   }
   const path = 'ppt/notesMasters/notesMaster1.xml'
   const emptyTree =
@@ -192,9 +237,12 @@ function ensureNotesMaster(archive: PackageArchive): string | null {
     '</p:notesMaster>'
   setEntry(archive, path, xml)
   addContentTypeOverride(archive, path, NOTES_MASTER_CT)
-  // rels: reuse an existing theme part (valid: multiple parts may point to the same theme)
+  // rels: a theme part of its own. PowerPoint refuses the file as damaged (0x80070570) when
+  // the notes master points at the slide master's theme part.
   const theme = [...archive.entries.keys()].find((p) => /^ppt\/theme\/theme\d+\.xml$/.test(p))
-  if (theme) appendRelationship(archive, path, THEME_REL, `../${theme.slice(4)}`)
+  if (theme) {
+    appendRelationship(archive, path, THEME_REL, `../${copyThemePart(archive, theme).slice(4)}`)
+  }
   // Register notesMasterIdLst in presentation.xml
   const presPath = 'ppt/presentation.xml'
   const pres = archive.readText(presPath)
@@ -250,9 +298,7 @@ function createNotesSlide(opened: OpenedPptx, slidePath: string): string | null 
   addContentTypeOverride(archive, notesPath, NOTES_SLIDE_CT)
 
   // notesSlide rels: notesMaster + owning slide
-  const master = [...archive.entries.keys()].find((p) =>
-    /^ppt\/notesMasters\/notesMaster\d+\.xml$/.test(p),
-  )!
+  const master = [...archive.entries.keys()].find((p) => NOTES_MASTER_PATH.test(p))!
   appendRelationship(archive, notesPath, NOTES_MASTER_REL, `../${master.slice(4)}`)
   appendRelationship(archive, notesPath, SLIDE_REL, `../${slidePath.slice(4)}`)
 

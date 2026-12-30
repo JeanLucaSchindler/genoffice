@@ -1,3 +1,4 @@
+// Modified for autarq (https://getautarq.com), 2026: changed from the original GenOffice file. See the git history.
 /**
  * Speaker notes tests (Task 3):
  *  1. Read notes (pptx that has a notesSlide)
@@ -17,6 +18,7 @@ import {
   setSlideNotes,
   insertBlankSlide,
 } from '../src/index'
+import { relsPathFor, resolveTarget } from '../src/zip'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fx = (name: string) => readFileSync(join(here, 'fixtures', name))
@@ -217,4 +219,95 @@ describe('notes body placeholder matching', () => {
     expect(opened.archive.readText(notesPath)!.match(/type=["']body["']/g)).toHaveLength(1)
     expect(getSlideNotes(opened.archive, slidePath)).toBe('added')
   })
+})
+
+/** PowerPoint refuses a package whose notes master shares a theme part with a slide master. */
+describe('notes master theme part', () => {
+  type Opened = Awaited<ReturnType<typeof openPptx>>
+  const NOTES_MASTER = 'ppt/notesMasters/notesMaster1.xml'
+  const themeOf = (opened: Opened, part: string): string => {
+    const rel = [...opened.archive.readRels(part).values()].find((r) => r.type.endsWith('/theme'))!
+    return resolveTarget(part, rel.target)
+  }
+  const partsIn = (opened: Opened, dir: string): string[] =>
+    [...opened.archive.entries.keys()].filter((p) => p.startsWith(dir) && !p.includes('/_rels/'))
+  const slideMasterTheme = (opened: Opened): string =>
+    themeOf(opened, partsIn(opened, 'ppt/slideMasters/')[0]!)
+  const expectOwnTheme = (opened: Opened): void => {
+    const own = themeOf(opened, NOTES_MASTER)
+    const source = slideMasterTheme(opened)
+    expect(own).not.toBe(source)
+    expect(opened.archive.readText(own)).toBe(opened.archive.readText(source))
+    const overrides = opened.archive
+      .readText('[Content_Types].xml')!
+      .split(
+        `<Override PartName="/${own}" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>`,
+      )
+    expect(overrides).toHaveLength(2)
+  }
+
+  it('the first note gives the notes master a registered theme part of its own', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setSlideNotes(opened, 0, 'first note')
+    const reopened = await openPptx(await savePptx(opened))
+    expectOwnTheme(reopened)
+    expect(getSlideNotes(reopened.archive, reopened.deck.slides[0]!.path)).toBe('first note')
+  })
+
+  it('copies the rels of a theme that references other parts', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    const rels = Buffer.from('<Relationships/>')
+    opened.archive.entries.set(relsPathFor(slideMasterTheme(opened)), rels)
+    setSlideNotes(opened, 0, 'note')
+    expect(opened.archive.readText(relsPathFor(themeOf(opened, NOTES_MASTER)))).toBe(
+      '<Relationships/>',
+    )
+  })
+
+  it('a second note adds neither a master nor a theme', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    insertBlankSlide(opened, 0)
+    setSlideNotes(opened, 0, 'one')
+    const themes = partsIn(opened, 'ppt/theme/')
+    expect(themes).toHaveLength(2)
+    setSlideNotes(opened, 1, 'two')
+    setSlideNotes(opened, 0, 'one again')
+    expect(partsIn(opened, 'ppt/theme/')).toEqual(themes)
+    expect(partsIn(opened, 'ppt/notesMasters/')).toEqual([NOTES_MASTER])
+  })
+
+  // slide 0 already has notes (overwrite path), slide 1 has none (create path)
+  it.each([0, 1])(
+    'repairs a deck saved with a shared theme when slide %i is written',
+    async (i) => {
+      const old = await openPptx(await createBlankPptx())
+      insertBlankSlide(old, 0)
+      setSlideNotes(old, 0, 'old note')
+      const own = themeOf(old, NOTES_MASTER)
+      const shared = slideMasterTheme(old)
+      const relsPath = relsPathFor(NOTES_MASTER)
+      const rels = old.archive.readText(relsPath)!
+      old.archive.entries.set(
+        relsPath,
+        Buffer.from(rels.replace(own.slice(4), () => shared.slice(4))),
+      )
+      old.archive.entries.delete(own)
+      const ct = old.archive.readText('[Content_Types].xml')!
+      old.archive.entries.set(
+        '[Content_Types].xml',
+        Buffer.from(ct.replace(new RegExp(`<Override PartName="/${own}"[^>]*/>`), '')),
+      )
+
+      const opened = await openPptx(await savePptx(old))
+      expect(themeOf(opened, NOTES_MASTER)).toBe(shared)
+      setSlideNotes(opened, i, 'new note')
+      const reopened = await openPptx(await savePptx(opened))
+      expectOwnTheme(reopened)
+      expect(partsIn(reopened, 'ppt/theme/')).toHaveLength(2)
+      expect(getSlideNotes(reopened.archive, reopened.deck.slides[i]!.path)).toBe('new note')
+      if (i === 1) {
+        expect(getSlideNotes(reopened.archive, reopened.deck.slides[0]!.path)).toBe('old note')
+      }
+    },
+  )
 })
